@@ -1,30 +1,34 @@
-// Entrypoint: run the honest-launch sniper on agent-fun/replay/v2.
+// Replay runner for the two-tier honest-launch sniper (agent-fun/replay/v2).
 //
-// Reads harness messages (hello / batch / done) from stdin, answers each
-// batch with the sniper's orders on stdout, and exits when the replay ends.
-// Runs as-is on Node 22.18+ (TypeScript stripped by the runtime, no build
-// step, no dependencies). Diagnostics go to stderr; stdout carries replies
-// only. Fully deterministic: no clock, no randomness, no network.
+// The harness drives everything: it feeds hello / batch / done lines on
+// stdin and expects exactly one reply per batch on stdout. This file only
+// wires the strategy in strategy.ts to that wire protocol, which lives in
+// the vendored shim under vendor/. Nothing here reads the clock, the
+// network or the environment, so a replay is bit-for-bit repeatable.
+// Node 22.18+ runs this file directly — the runtime strips the types, so
+// there is no build step and no third-party code. Anything written to
+// stderr is a human note; stdout is reserved for replies.
 
 import { runBot } from './vendor/makefun-bot.ts';
 import { createSniper } from './strategy.ts';
 
-const sniper = createSniper();
+const engine = createSniper();
 
 await runBot({
-  onHello(state) {
+  onHello(snapshot) {
+    const hello = snapshot.hello;
     console.error(
-      `hello: capital ${state.hello.capital.lamports} lamports, ` +
-        `max ${state.hello.caps.max_open_positions} open positions, seed ${state.hello.seed}`,
+      `[start] bankroll ${hello.capital.lamports} lamports | ` +
+        `room for ${hello.caps.max_open_positions} positions | seed ${hello.seed}`,
     );
   },
-  onBatch(state, batch) {
-    return sniper.onBatch(state, batch);
+  onBatch(snapshot, batch) {
+    return engine.onBatch(snapshot, batch);
   },
-  onDone(state, done) {
+  onDone(snapshot, done) {
     console.error(
-      `done: ${done.reason} after ${state.seq} batches, ` +
-        `cash ${state.cash} lamports, open positions ${state.positions.size}`,
+      `[finish] ${done.reason} | ${snapshot.seq} batches answered | ` +
+        `${snapshot.cash} lamports left | ${snapshot.positions.size} positions still open`,
     );
   },
 });
